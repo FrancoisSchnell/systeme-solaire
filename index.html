@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Visualisation du Système Solaire</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            background-color: #050505;
+            color: white;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            overflow: hidden;
+        }
+        canvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+            cursor: grab;
+        }
+        canvas:active {
+            cursor: grabbing;
+        }
+        .ui-panel {
+            background: rgba(15, 23, 42, 0.7);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            pointer-events: auto;
+        }
+        .no-select {
+            user-select: none;
+        }
+    </style>
+</head>
+<body class="no-select">
+
+    <!-- UI Overlay -->
+    <div class="fixed top-4 left-4 z-10 p-4 rounded-xl ui-panel max-w-md shadow-2xl">
+        <div class="flex justify-between items-start mb-2">
+            <h1 class="text-xl font-bold">Système Solaire</h1>
+            <button id="btn-fullscreen" class="p-1 hover:bg-white/10 rounded transition" title="Plein écran">
+                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+            </button>
+        </div>
+        
+        <p class="text-xs text-gray-400 mb-4">
+            Distances à l'échelle (UA). Molette pour zoomer, glisser pour naviguer.
+        </p>
+        
+        <div class="space-y-4">
+            <div>
+                <label class="block text-[10px] font-semibold uppercase tracking-widest text-gray-500 mb-2">Mode de vue</label>
+                <div class="flex gap-2">
+                    <button id="btn-orbit" class="flex-1 py-2 px-3 rounded bg-blue-600 hover:bg-blue-500 text-xs font-medium transition shadow-lg shadow-blue-900/20">Orbite</button>
+                    <button id="btn-linear" class="flex-1 py-2 px-3 rounded bg-slate-800 hover:bg-slate-700 text-xs font-medium transition">Linéaire</button>
+                </div>
+            </div>
+
+            <div id="planet-info" class="p-3 rounded bg-black/40 border border-white/5 hidden transition-all">
+                <h2 id="info-name" class="font-bold text-blue-400"></h2>
+                <p id="info-dist" class="text-xs text-gray-300"></p>
+            </div>
+        </div>
+    </div>
+
+    <div class="fixed bottom-6 left-6 z-10 flex flex-col gap-1 text-[10px] text-gray-500 font-mono">
+        <span>1 UA ≈ 149 597 870 km</span>
+        <span id="zoom-level">Zoom: 1x</span>
+    </div>
+
+    <canvas id="solarCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('solarCanvas');
+        const ctx = canvas.getContext('2d');
+        const zoomDisplay = document.getElementById('zoom-level');
+        
+        const planets = [
+            { name: "Soleil", dist: 0, radius: 25, color: "#FFCC00", desc: "Étoile G2V" },
+            { name: "Mercure", dist: 0.39, radius: 4, color: "#A5A5A5" },
+            { name: "Vénus", dist: 0.72, radius: 7, color: "#E3BB76" },
+            { name: "Terre", dist: 1.00, radius: 7.5, color: "#2271B3" },
+            { name: "Mars", dist: 1.52, radius: 5, color: "#E27B58" },
+            { name: "Jupiter", dist: 5.20, radius: 18, color: "#D39C7E" },
+            { name: "Saturne", dist: 9.54, radius: 15, color: "#C5AB6E", rings: true },
+            { name: "Uranus", dist: 19.22, radius: 11, color: "#BBE1E4" },
+            { name: "Neptune", dist: 30.06, radius: 11, color: "#6081FF" }
+        ];
+
+        let width, height;
+        let viewMode = 'orbit';
+        let camera = { x: 0, y: 0, zoom: 60 };
+        let isDragging = false;
+        let lastMousePos = { x: 0, y: 0 };
+
+        function init() {
+            resize();
+            camera.x = width / 2;
+            camera.y = height / 2;
+            
+            window.addEventListener('resize', resize);
+            canvas.addEventListener('mousedown', startDragging);
+            window.addEventListener('mousemove', drag);
+            window.addEventListener('mouseup', stopDragging);
+            canvas.addEventListener('wheel', handleZoom, { passive: false });
+
+            // Fullscreen toggle
+            document.getElementById('btn-fullscreen').onclick = () => {
+                if (!document.fullscreenElement) {
+                    document.documentElement.requestFullscreen().catch(err => {
+                        console.error(`Erreur plein écran: ${err.message}`);
+                    });
+                } else {
+                    document.exitFullscreen();
+                }
+            };
+
+            document.getElementById('btn-orbit').onclick = () => {
+                viewMode = 'orbit';
+                updateButtons('btn-orbit', 'btn-linear');
+            };
+            document.getElementById('btn-linear').onclick = () => {
+                viewMode = 'linear';
+                updateButtons('btn-linear', 'btn-orbit');
+            };
+
+            animate();
+        }
+
+        function updateButtons(activeId, inactiveId) {
+            document.getElementById(activeId).className = "flex-1 py-2 px-3 rounded bg-blue-600 hover:bg-blue-500 text-xs font-medium transition shadow-lg shadow-blue-900/20";
+            document.getElementById(inactiveId).className = "flex-1 py-2 px-3 rounded bg-slate-800 hover:bg-slate-700 text-xs font-medium transition";
+        }
+
+        function resize() {
+            width = window.innerWidth;
+            height = window.innerHeight;
+            canvas.width = width;
+            canvas.height = height;
+        }
+
+        function startDragging(e) {
+            isDragging = true;
+            lastMousePos = { x: e.clientX, y: e.clientY };
+        }
+
+        function drag(e) {
+            if (!isDragging) return;
+            camera.x += e.clientX - lastMousePos.x;
+            camera.y += e.clientY - lastMousePos.y;
+            lastMousePos = { x: e.clientX, y: e.clientY };
+        }
+
+        function stopDragging() { isDragging = false; }
+
+        function handleZoom(e) {
+            e.preventDefault();
+            const zoomSpeed = 1.15;
+            const direction = e.deltaY > 0 ? 1 / zoomSpeed : zoomSpeed;
+            
+            const mouseX = e.clientX;
+            const mouseY = e.clientY;
+            
+            const worldX = (mouseX - camera.x) / camera.zoom;
+            const worldY = (mouseY - camera.y) / camera.zoom;
+            
+            camera.zoom *= direction;
+            camera.zoom = Math.max(0.1, Math.min(camera.zoom, 5000));
+            
+            camera.x = mouseX - worldX * camera.zoom;
+            camera.y = mouseY - worldY * camera.zoom;
+
+            zoomDisplay.innerText = `Zoom: ${(camera.zoom / 60).toFixed(2)}x`;
+        }
+
+        function drawStars() {
+            ctx.fillStyle = "white";
+            for(let i=0; i<300; i++) {
+                const x = (Math.sin(i * 12.3) * 0.5 + 0.5) * width;
+                const y = (Math.cos(i * 45.6) * 0.5 + 0.5) * height;
+                const opacity = 0.1 + Math.abs(Math.sin(Date.now() * 0.0005 + i)) * 0.5;
+                ctx.globalAlpha = opacity;
+                ctx.fillRect(x, y, 1, 1);
+            }
+            ctx.globalAlpha = 1;
+        }
+
+        function animate() {
+            ctx.fillStyle = '#050505';
+            ctx.fillRect(0, 0, width, height);
+            
+            drawStars();
+
+            const time = Date.now() * 0.00005;
+            const scaleFactor = 15; // Facteur pour espacer visuellement les UA
+
+            planets.forEach((p) => {
+                let x, y;
+                const distPixels = p.dist * camera.zoom * scaleFactor;
+
+                if (viewMode === 'orbit') {
+                    const angle = time * (1 / (Math.sqrt(p.dist + 0.1))) * 10;
+                    x = camera.x + Math.cos(angle) * distPixels;
+                    y = camera.y + Math.sin(angle) * distPixels;
+
+                    if (p.dist > 0) {
+                        ctx.beginPath();
+                        ctx.arc(camera.x, camera.y, distPixels, 0, Math.PI * 2);
+                        ctx.strokeStyle = "rgba(255, 255, 255, 0.05)";
+                        ctx.stroke();
+                    }
+                } else {
+                    x = camera.x + distPixels;
+                    y = camera.y;
+                }
+
+                const visualRadius = Math.max(1.5, p.radius * (camera.zoom / 200 + 0.3));
+                
+                // Glow
+                const grad = ctx.createRadialGradient(x, y, 0, x, y, visualRadius * 2.5);
+                grad.addColorStop(0, p.color + "66");
+                grad.addColorStop(1, "transparent");
+                ctx.fillStyle = grad;
+                ctx.beginPath();
+                ctx.arc(x, y, visualRadius * 2.5, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Planet body
+                ctx.fillStyle = p.color;
+                ctx.beginPath();
+                ctx.arc(x, y, visualRadius, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Rings
+                if (p.rings) {
+                    ctx.strokeStyle = p.color + "88";
+                    ctx.lineWidth = visualRadius * 0.4;
+                    ctx.beginPath();
+                    ctx.ellipse(x, y, visualRadius * 2.2, visualRadius * 0.6, viewMode === 'orbit' ? 0.5 : 0.8, 0, Math.PI * 2);
+                    ctx.stroke();
+                }
+
+                // Label
+                if (camera.zoom > 5) {
+                    ctx.fillStyle = "rgba(255, 255, 255, 0.8)";
+                    ctx.font = "10px Inter, sans-serif";
+                    ctx.textAlign = "center";
+                    ctx.fillText(p.name, x, y + visualRadius + 14);
+                }
+            });
+
+            requestAnimationFrame(animate);
+        }
+
+        window.onload = init;
+    </script>
+</body>
+</html>
